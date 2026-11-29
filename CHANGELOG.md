@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MCFBlock::static_initialization()` registers the methods only at its first
+  call, as `Block::static_initialization()` recommends, the method being
+  called again for each derived class that does not redefine it
+
 - `dmx2nc4` uses `smspp_terminate()` of the core, with which it aborts with a
   message when `std::terminate()` is called with no exception, e.g., by the
   destructor of a `std::thread` that can still be joined, where rethrowing

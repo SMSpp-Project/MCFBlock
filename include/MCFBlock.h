@@ -2268,6 +2268,14 @@ public:
 
  static void static_initialization( void )
  {
+  // the methods are registered only at the first call, the method being
+  // called again for each derived class that does not redefine it [see
+  // Block::static_initialization()]
+  static bool registered = false;
+  if( registered )
+   return;
+  registered = true;
+
   /*!!
    * Warning: Not all C++ compilers enjoy the template wizardry behind the
    * three-args version of register_method<> with the compact MS_*_*::args(),
