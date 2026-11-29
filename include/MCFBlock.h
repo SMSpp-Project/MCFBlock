@@ -1096,7 +1096,7 @@ public:
   *   is a SimpleConfiguration< FNumber >, then it is
   *   f_BlockConfig->f_is_feasible_Configuration->f_value;
   *
-  * - otherwise, it is 0. */
+  * - otherwise, it is Block::DefaultFeasTol. */
  
  bool is_feasible( bool useabstract = false , Configuration *fsbc = nullptr )
   override;
@@ -1173,7 +1173,7 @@ public:
   *   is taken out of f_BlockConfig->f_is_optimal_Configuration
   *   assuming the latter is a SimpleConfiguration< CNumber >;
   *
-  * - otherwise, ceps == feps == 0. */
+  * - otherwise, ceps == 0 and feps == Block::DefaultFeasTol. */
  
  bool is_optimal( bool useabstract = false  , Configuration *optc = nullptr )
   override;

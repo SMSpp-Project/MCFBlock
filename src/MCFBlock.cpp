@@ -1187,7 +1187,7 @@ MCFBlock::FNumber MCFBlock::feps_of( Configuration * fsbc ) const
   tfsbc = dynamic_cast< SimpleConfiguration< FNumber > * >(
                         f_BlockConfig->f_is_feasible_Configuration );
 
- return( tfsbc ? tfsbc->f_value : 0 );
+ return( tfsbc ? tfsbc->f_value : DefaultFeasTol );
 
  }  // end( MCFBlock::feps_of )
 
@@ -1238,7 +1238,7 @@ void MCFBlock::eps_of( Configuration * optc , CNumber & ceps ,
 		       FNumber & feps ) const
 {
  ceps = 0;
- feps = 0;
+ feps = DefaultFeasTol;
  if( optc ) {
   if( auto toptc =
       dynamic_cast< SimpleConfiguration< std::pair< CNumber , FNumber > > * >(
