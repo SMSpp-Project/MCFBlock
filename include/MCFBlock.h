@@ -1173,7 +1173,7 @@ public:
   *   is taken out of f_BlockConfig->f_is_optimal_Configuration
   *   assuming the latter is a SimpleConfiguration< CNumber >;
   *
-  * - otherwise, ceps == 0 and feps == Block::DefaultFeasTol. */
+  * - otherwise, ceps == feps == Block::DefaultFeasTol. */
  
  bool is_optimal( bool useabstract = false  , Configuration *optc = nullptr )
   override;

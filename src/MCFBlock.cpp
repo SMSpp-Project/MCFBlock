@@ -1237,7 +1237,7 @@ bool MCFBlock::is_sol_feasible( Solution * sol , Configuration * fsbc )
 void MCFBlock::eps_of( Configuration * optc , CNumber & ceps ,
 		       FNumber & feps ) const
 {
- ceps = 0;
+ ceps = DefaultFeasTol;
  feps = DefaultFeasTol;
  if( optc ) {
   if( auto toptc =
