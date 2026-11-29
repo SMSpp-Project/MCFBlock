@@ -325,7 +325,7 @@ public:
   *        least m; note that this comes *before* pSn, cf. the signature
   *
   * - pSn  is the vector of the arc starting nodes, which must have size at
-  *        least m
+  *        least m; in both pEn and pSn the node names go from 1 to n
   *
   * - pU   is the vector of the arc upper capacities; capacities must be
   *        nonnegative, but can be infinite; it must either have size at
@@ -334,7 +334,8 @@ public:
   *
   * - pC   is the vector of the arc costs; it must either have size at
   *        least m or be empty, in the latter case all arc costs are taken
-  *        to be 0
+  *        to be 0; an arc whose cost is infinite is closed, and its cost is
+  *        set to 0
   *
   * - pB   is the vector of the node deficits; source nodes have negative
   *        deficits and sink nodes have positive deficits; it must either
@@ -368,6 +369,9 @@ public:
   *        arcs can later on be dynamically created (and deleted); if
   *        mdm < dm the parameter is ignored and m is taken as the maximum
   *        overall number of arcs
+  *
+  * A vector that is too small, or a node name outside [ 1 , n ], throws
+  * std::invalid_argument.
   *
   * Like load( std::istream & ), if there is any Solver attached to this
   * MCFBlock then a NBModification (the "nuclear option") is issued. */
@@ -465,8 +469,8 @@ public:
 
 /*--------------------------------------------------------------------------*/
  /// loads the MCF instance from file in DIMACS standard format
- /** Protected method for loading a MCFBlock out of a std::istream (which is
-  * what operator>> is dispatched to. The std::istream is assumed to contain
+ /** Method for loading a MCFBlock out of a std::istream (which is
+  * what operator>> is dispatched to). The std::istream is assumed to contain
   * the description of a MCF instance in DIMACS standard format, which is 
   * the following. The first line must be
   *
@@ -1264,7 +1268,7 @@ public:
   *   = everything else (e.g., 0) means "map everything";
   *
   * - if solc == nullptr, f_BlockConfig != nullptr,
-  *   f_BlockConfig->f_is_solution_Configuration != nullptr and it
+  *   f_BlockConfig->f_solution_Configuration != nullptr and it
   *   is a SimpleConfiguration< int >, then it depends on its f_value as in
   *   the previous case;
   *
@@ -1708,7 +1712,7 @@ public:
  *  @{ */
 
  /// print the MCFBlock on an ostream with the given verbosity
- /** Protected method to print information about the MCFBlock; with the
+ /** Method to print information about the MCFBlock; with the
   * "complete" level ('C') it outputs the MCFBlock in DIMACS format. */
 
  void print( std::ostream & output , char vlvl = 0 ) const override;
