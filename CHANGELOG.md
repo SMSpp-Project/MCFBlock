@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- the restricted formulation, asked by the `f_static_variables_Configuration`
+  1 of the BlockConfig or by `set_restricted()`: a flow Variable only for the
+  arcs that some solution has used, a flow conservation constraint only for
+  their nodes, the other arcs being latent entities whose Lagrangian costs
+  the Solver sees on the whole graph; a solution is kept sparse
+  (`set_x_sparse()`) and `generate_dynamic_variables()` gives a Variable to
+  its arcs that have none
+
 ### Changed
 
 - with no Configuration, `MCFBlock::is_feasible()` checks the Constraint up to

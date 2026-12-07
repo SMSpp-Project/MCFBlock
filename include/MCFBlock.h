@@ -34,6 +34,10 @@
 
 #include "Solution.h"
 
+#include <functional>
+
+#include <unordered_map>
+
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -621,6 +625,101 @@ public:
  void generate_objective( Configuration *objc = nullptr ) override;
 
 /** @} ---------------------------------------------------------------------*/
+/*------------------ Methods of the restricted formulation -----------------*/
+/*--------------------------------------------------------------------------*/
+/** @name The restricted formulation
+ *
+ * If the f_static_variables_Configuration of the BlockConfig (or the
+ * Configuration given to generate_abstract_variables()) is a
+ * SimpleConfiguration< int > of value 1, the abstract representation is a
+ * restriction of the MCF, grown along the way: a flow Variable only for
+ * the open arcs, those that some solution has used, in the dynamic group
+ * "MCF_arc", a flow conservation constraint only for the nodes that an open
+ * arc touches, in "MCF_node", and the bound constraints of the open arcs,
+ * if U is not empty, in "MCF_bound"; the Objective has the open arcs with
+ * their cost. The physical representation stays the whole graph, which the
+ * Solver of the MCFBlock solves. The arcs with no Variable are its latent
+ * entities [see Block::get_latent_coefficients()], named by their index: a
+ * latent cost is added to the physical cost of such an arc, the original
+ * one being kept. A solution written in the MCFBlock is kept sparse, the
+ * flow of the arcs that carry any, and generate_dynamic_variables() gives a
+ * Variable to the arcs of it that have none, and their nodes a constraint.
+ * The same is asked for by set_restricted() before the Variable are
+ * generated, e.g., by a Block whose sub-Block the MCFBlock is.
+ *
+ * The restricted formulation needs no dynamic arcs or nodes. Changing the
+ * costs works on both representations (on the abstract one for an arc with
+ * a Variable), changing the capacities, closing and opening arcs on the
+ * physical one only (a closed arc carries no flow, hence never gets a
+ * Variable), while changing the deficits, adding and removing arcs is not
+ * supported. No dual values are kept, get_pi() and get_rc() giving 0.
+ *  @{ */
+
+ /// true if the abstract representation is the restricted formulation
+ [[nodiscard]] bool is_restricted( void ) const { return( f_restricted ); }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// asks for the restricted formulation, before the Variable are generated
+
+ void set_restricted( void ) {
+  if( AR & HasVar )
+   throw( std::logic_error( "MCFBlock::set_restricted: the Variable have "
+                            "been generated already" ) );
+  f_restricted = true;
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// gives a Variable to the arcs with flow in the last solution written
+ /** With the restricted formulation, gives a flow Variable, set to its flow,
+  * to each arc that carries flow in the last solution written [see
+  * set_x_sparse()] and has none, a flow conservation constraint to each of
+  * their nodes that has none, and adds the Variable to the Objective, to
+  * the constraints of their nodes and, if U is not empty, a bound
+  * constraint for each, issuing the Modification in one channel; the arcs
+  * opened are then given by get_latent_opened(). \p dyvv is ignored. */
+
+ void generate_dynamic_variables( Configuration * dyvv = nullptr )
+  override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ void set_latent_costs(
+          const std::vector< std::pair< Index , double > > & costs ) override;
+
+ void get_latent_solution(
+          std::vector< std::pair< Index , double > > & sol ) const override;
+
+ void get_latent_opened(
+          std::vector< std::pair< Index , ColVariable * > > & opened )
+  override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// writes a solution given by the arcs that carry flow
+ /** \p sol has the pairs ( a , f ), sorted by a, of the arcs a with flow
+  * f != 0: the open arcs get theirs, 0 if not in \p sol, and with the
+  * restricted formulation \p sol is kept, for get_latent_solution() and
+  * generate_dynamic_variables(); without it, the other arcs get 0. */
+
+ void set_x_sparse( std::vector< std::pair< Index , FNumber > > && sol );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// what to call when the arcs opened away from the first father are back
+ /** The arcs that the restricted formulation opens while the MCFBlock is
+  * the son of another Block than the one it had when its Variable were
+  * generated (e.g., of the master problem of a decomposition, while that
+  * holds it) have Variable that the Constraint of the first father, which
+  * did not see them come, may have to contain: \p f is called with them,
+  * as pairs ( a , x ) sorted by a, when the MCFBlock is given back to it
+  * [see set_f_Block()]. */
+
+ void set_on_home( std::function< void( MCFBlock * ,
+             std::vector< std::pair< Index , ColVariable * > > && ) > f ) {
+  f_on_home = std::move( f );
+  }
+
+ void set_f_Block( Block * new_f_Block ) override;
+
+/** @} ---------------------------------------------------------------------*/
 /*-------------- Methods for reading the data of the MCFBlock --------------*/
 /*--------------------------------------------------------------------------*/
 /** @name Methods for reading the data of the MCFBlock
@@ -766,6 +865,13 @@ public:
   * a [Col]Variable of the MCFBlock. */
 
  [[nodiscard]] Index p2i_x( const Variable * var ) const {
+  if( f_restricted ) {
+   const auto a = f_rmap.arc( static_cast< const ColVariable * >( var ) );
+   if( a == Inf< Index >() )
+    throw( std::invalid_argument( "MCFBlock::p2i_x: invalid arc pointer" ) );
+   return( a );
+   }
+
   auto i = p2i_x_s( var );
   if( ( i >= 0 ) && ( i < int( get_NStaticArcs() ) ) )
    return( i );
@@ -788,6 +894,9 @@ public:
  [[nodiscard]] ColVariable * i2p_x( Index i ) const {
   if( i >= get_NArcs() )
    throw( std::invalid_argument( "invalid arc name" ) );
+
+  if( f_restricted )  // nullptr for an arc with no Variable
+   return( f_rmap.var( i ) );
 
   if( i < get_NStaticArcs() )
    return( const_cast< ColVariable * >( & x[ i ] ) );
@@ -868,6 +977,8 @@ public:
  /// returns true if the arc is closed; deleted arcs are not closed
 
  [[nodiscard]] bool is_closed( Index arc ) const {
+  if( f_restricted )
+   return( ( ! is_deleted( arc ) ) && f_rshut[ arc ] );
   return( ( ! is_deleted( arc ) ) && i2p_x( arc )->is_fixed() );
   }
 
@@ -1433,6 +1544,13 @@ public:
   if( arc >= get_NArcs() )
    throw( std::invalid_argument( "invalid arc name" ) );
 
+  if( f_restricted ) {
+   const auto it = std::lower_bound( f_rsol.begin() , f_rsol.end() , arc ,
+                                     []( const auto & p , Index k ) {
+                                      return( p.first < k ); } );
+   return( ( it != f_rsol.end() ) && ( it->first == arc ) ? it->second : 0 );
+   }
+
   if( arc < get_NStaticArcs() )
    return( x[ arc ].get_value() );
   else
@@ -1546,6 +1664,10 @@ public:
  void set_x( Index arc , FNumber FSol ) {
   if( arc >= get_NArcs() )
    throw( std::invalid_argument( "invalid arc name" ) );
+
+  if( f_restricted )
+   throw( std::logic_error( "MCFBlock::set_x: one arc at a time is not "
+                            "supported with the restricted formulation" ) );
 
   if( arc < get_NStaticArcs() )
    x[ arc ].set_value( FSol );
@@ -2245,6 +2367,69 @@ public:
 
  FRealObjective c;               ///< the (linear) objective function
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the maps of the restricted formulation: arc, Variable and node
+ /** The open arcs and their flow Variable, both ways, and the touched nodes
+  * and their flow conservation constraint, nodes counted from 0; the only
+  * part of the restricted formulation whose container is a choice. */
+
+ class RestrictedMaps {
+  public:
+   [[nodiscard]] ColVariable * var( Index a ) const {
+    const auto it = f_var.find( a );
+    return( it == f_var.end() ? nullptr : it->second );
+    }
+   [[nodiscard]] Index arc( const ColVariable * x ) const {
+    const auto it = f_arc.find( x );
+    return( it == f_arc.end() ? Inf< Index >() : it->second );
+    }
+   [[nodiscard]] FRowConstraint * row( Index i ) const {
+    const auto it = f_row.find( i );
+    return( it == f_row.end() ? nullptr : it->second );
+    }
+   void add_arc( Index a , ColVariable * x ) {
+    f_var.emplace( a , x );
+    f_arc.emplace( x , a );
+    }
+   void add_row( Index i , FRowConstraint * r ) { f_row.emplace( i , r ); }
+   void clear( void ) { f_var.clear(); f_arc.clear(); f_row.clear(); }
+  private:
+   std::unordered_map< Index , ColVariable * > f_var;
+   std::unordered_map< const ColVariable * , Index > f_arc;
+   std::unordered_map< Index , FRowConstraint * > f_row;
+  };
+
+ bool f_restricted = false;   ///< true with the restricted formulation
+
+ std::list< ColVariable > rx;      ///< the flow Variable of the open arcs
+ std::list< FRowConstraint > rE;   ///< the constraints of the touched nodes
+ std::list< LB0Constraint > rUB;   ///< the bound constraints of open arcs
+
+ std::vector< bool > f_rshut;      ///< the closed arcs [see close_arc()]
+
+ RestrictedMaps f_rmap;            ///< the maps of the restricted formulation
+
+ Vec_CNumber f_lc0;                ///< the original cost of the arcs
+
+ /// the latent costs given last, sorted by arc
+ std::vector< std::pair< Index , double > > f_latent;
+
+ /// the last solution written, the arcs with flow sorted by arc
+ std::vector< std::pair< Index , FNumber > > f_rsol;
+
+ /// the arcs opened since the last get_latent_opened()
+ std::vector< std::pair< Index , ColVariable * > > f_opened;
+
+ /// the arcs opened while away from f_home, for f_on_home
+ std::vector< std::pair< Index , ColVariable * > > f_opened_away;
+
+ Block * f_home = nullptr;  ///< the father when the Variable were generated
+
+ /// what to call with f_opened_away when back to f_home
+ std::function< void( MCFBlock * ,
+                      std::vector< std::pair< Index , ColVariable * > > && )
+               > f_on_home;
+
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -2396,6 +2581,11 @@ public:
  void guts_of_add_Modification( p_Mod mod , ChnlName chnl );
 
  void compute_conditional_bounds( void );
+
+ void guts_of_add_Modification_restricted( p_Mod mod , ChnlName chnl );
+
+ void chg_costs_restricted( Subset && arcs , Vec_CNumber && NC ,
+                            ModParam issueMod , ModParam issueAMod );
 
 /*--------------------------------------------------------------------------*/
 

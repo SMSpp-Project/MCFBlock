@@ -20,6 +20,10 @@
 
 #include <iomanip>
 
+#include <map>
+
+#include <numeric>
+
 /*--------------------------------------------------------------------------*/
 /*--------------------------------- MACROS ---------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -572,6 +576,25 @@ void MCFBlock::generate_abstract_variables( Configuration *stvv )
  if( AR & HasVar )  // the variables are there already
   return;           // nothing to do
 
+ auto tstvv = dynamic_cast< SimpleConfiguration< int > * >( stvv );
+ if( ( ! tstvv ) && f_BlockConfig )
+  tstvv = dynamic_cast< SimpleConfiguration< int > * >(
+                           f_BlockConfig->f_static_variables_Configuration );
+ if( f_restricted || ( tstvv && ( tstvv->f_value == 1 ) ) ) {
+  // the restricted formulation
+  if( MayHaveDynX() || MayHaveDynE() )
+   throw( std::invalid_argument( "MCFBlock::generate_abstract_variables: "
+                       "no dynamic arcs or nodes with the restricted "
+                       "formulation" ) );
+  f_restricted = true;
+  f_home = get_f_Block();
+  f_lc0 = C;
+  f_rshut.assign( get_NArcs() , false );
+  add_dynamic_variable( rx , "MCF_arc" );
+  AR |= HasVar;
+  return;
+  }
+
  if( HasStaticX() ) {
   x.resize( get_NStaticArcs() );
   for( auto & var : x )
@@ -596,6 +619,18 @@ void MCFBlock::generate_abstract_variables( Configuration *stvv )
 
 void MCFBlock::generate_abstract_constraints( Configuration *stcc )
 {
+ if( f_restricted ) {  // the groups are empty until the arcs are opened
+  if( ! ( AR & HasFlw ) ) {
+   add_dynamic_constraint( rE , "MCF_node" );
+   AR |= HasFlw;
+   }
+  if( ( ! ( AR & HasBnd ) ) && ( ! U.empty() ) ) {
+   add_dynamic_constraint( rUB , "MCF_bound" );
+   AR |= HasBnd;
+   }
+  return;
+  }
+
  if( ! ( AR & HasFlw ) ) {
   // count number of nonzeroes in each constraint, i.e., #FS( i ) + #BS( i )
   Subset count( get_NNodes() );
@@ -728,6 +763,13 @@ void MCFBlock::generate_objective( Configuration *objc )
  if( AR & HasObj )  // the objective is there already
   return;           // cowardly (and silently) return
 
+ if( f_restricted ) {  // the open arcs, none yet
+  c.set_function( new LinearFunction() , eNoMod );
+  set_objective( & c , eNoMod );
+  AR |= HasObj;
+  return;
+  }
+
  // initialize objective function - - - - - - - - - - - - - - - - - - - - - -
 
  LinearFunction::v_coeff_pair p( get_NArcs() );
@@ -775,7 +817,7 @@ void MCFBlock::generate_objective( Configuration *objc )
 
 bool MCFBlock::flow_feasible( c_FNumber feps , bool useabstract )
 {
- if( useabstract && ( AR & HasFlw ) ) {
+ if( useabstract && ( ! f_restricted ) && ( AR & HasFlw ) ) {
   // do it using the abstract representation, if possible - - - - - - - - - -
 
   if( ! RowConstraint::is_feasible( E , feps ) )   // static part
@@ -834,7 +876,8 @@ bool MCFBlock::flow_feasible( c_FNumber feps , c_Vec_FNumber & F )
 
 bool MCFBlock::bound_feasible( c_FNumber feps , bool useabstract )
 {
- if( useabstract && ( AR & ( HasFlw | HasVar ) ) ) {
+ if( useabstract && ( ! f_restricted ) &&
+     ( AR & ( HasFlw | HasVar ) ) ) {
   // do it using the abstract representation, if possible - - - - - - - - - -
 
   // static part
@@ -919,6 +962,12 @@ std::vector< bool > MCFBlock::closed_arcs( void ) const
  if( ! ( AR & HasVar ) )
   return( cls );
 
+ if( f_restricted ) {
+  for( Index i = 0 ; i < get_NArcs() ; ++i )
+   cls[ i ] = ( ! is_deleted( i ) ) && f_rshut[ i ];
+  return( cls );
+  }
+
  Index i = 0;
  for( ; i < get_NStaticArcs() ; ++i )
   cls[ i ] = ( ! is_deleted( i ) ) && x[ i ].is_fixed();
@@ -935,7 +984,7 @@ std::vector< bool > MCFBlock::closed_arcs( void ) const
 
 bool MCFBlock::dual_feasible( c_CNumber ceps , bool useabstract )
 {
- if( useabstract ) {
+ if( useabstract && ( ! f_restricted ) ) {
   // do it using the abstract representation- - - - - - - - - - - - - - - - -
 
   if( ( ! ( AR & HasFlw ) ) || ( ! ( AR & HasObj ) ) )
@@ -1019,7 +1068,7 @@ bool MCFBlock::dual_feasible( c_CNumber ceps , c_Vec_CNumber & Pi )
 bool MCFBlock::complementary_slackness( c_CNumber ceps , c_FNumber feps ,
 					bool useabstract )
 {
- if( useabstract ) {
+ if( useabstract && ( ! f_restricted ) ) {
   // do it using the abstract representation- - - - - - - - - - - - - - - - -
 
   if( ( ! ( AR & HasVar ) ) || ( ! ( AR & HasObj ) ) )
@@ -1962,6 +2011,12 @@ Solution * MCFBlock::get_Solution( Configuration * solc , bool emptys )
 
 void MCFBlock::get_x( Vec_FNumber_it FSol , Range rng ) const
 {
+ if( f_restricted ) {
+  for( Index a = rng.first ; a < std::min( rng.second , get_NArcs() ) ; )
+   *(FSol++) = get_x( a++ );
+  return;
+  }
+
  for( ; rng.first < std::min( rng.second , get_NStaticArcs() ) ; )
   *(FSol++) = x[ rng.first++ ].get_value();
 
@@ -1979,6 +2034,12 @@ void MCFBlock::get_x( Vec_FNumber_it FSol , c_Subset & nms ) const
 {
  if( ! ( AR & HasVar ) )
   throw( std::logic_error( "flow Variable not available" ) );
+
+ if( f_restricted ) {
+  for( auto a : nms )
+   *(FSol++) = get_x( a );
+  return;
+  }
 
  auto nmsi = nms.begin();
 
@@ -2006,6 +2067,12 @@ void MCFBlock::get_x( Vec_FNumber_it FSol , c_Subset & nms ) const
 
 void MCFBlock::get_pi( Vec_CNumber_it PSol , Range rng ) const
 {
+ if( f_restricted ) {  // no dual values are kept
+  for( Index i = rng.first ; i < std::min( rng.second , get_NNodes() ) ; ++i )
+   *(PSol++) = 0;
+  return;
+  }
+
  if( ! ( AR & HasFlw ) )
   throw( std::logic_error( "potentials unavailable if Constraint aren't" ) );
 
@@ -2025,6 +2092,12 @@ void MCFBlock::get_pi( Vec_CNumber_it PSol , Range rng ) const
 
 void MCFBlock::get_pi( Vec_CNumber_it PSol , c_Subset & nms ) const
 {
+ if( f_restricted ) {  // no dual values are kept
+  for( Index h = 0 ; h < nms.size() ; ++h )
+   *(PSol++) = 0;
+  return;
+  }
+
  if( ! ( AR & HasFlw ) )
   throw( std::logic_error( "potentials unavailable if Constraint aren't" ) );
 
@@ -2054,6 +2127,12 @@ void MCFBlock::get_pi( Vec_CNumber_it PSol , c_Subset & nms ) const
 
 void MCFBlock::get_rc( Vec_CNumber_it RC , Range rng ) const
 {
+ if( f_restricted ) {  // no dual values are kept
+  for( Index i = rng.first ; i < std::min( rng.second , get_NArcs() ) ; ++i )
+   *(RC++) = 0;
+  return;
+  }
+
  if( ! ( AR & HasFlw ) )
   throw( std::logic_error( "reduced costs unavailable if Constraint aren't" )
 	 );
@@ -2082,6 +2161,12 @@ void MCFBlock::get_rc( Vec_CNumber_it RC , Range rng ) const
 
 void MCFBlock::get_rc( Vec_CNumber_it RC , c_Subset & nms ) const
 {
+ if( f_restricted ) {  // no dual values are kept
+  for( Index h = 0 ; h < nms.size() ; ++h )
+   *(RC++) = 0;
+  return;
+  }
+
  if( ! ( AR & HasFlw ) )
   throw( std::logic_error( "reduced costs unavailable if Constraint aren't" )
 	 );
@@ -2124,6 +2209,18 @@ void MCFBlock::set_x( c_Vec_FNumber_it fstrt , Range rng )
  if( rng.second > get_NArcs() )
   rng.second = get_NArcs();
 
+ if( f_restricted ) {  // the whole solution, kept sparse
+  if( rng.first || ( rng.second < get_NArcs() ) )
+   throw( std::logic_error( "MCFBlock::set_x: only all the arcs at once "
+                            "with the restricted formulation" ) );
+  std::vector< std::pair< Index , FNumber > > sol;
+  for( Index a = 0 ; a < get_NArcs() ; ++a , ++fstrt )
+   if( *fstrt != 0 )
+    sol.emplace_back( a , *fstrt );
+  set_x_sparse( std::move( sol ) );
+  return;
+  }
+
  Index i = rng.first;
 
  if( HasStaticX() )
@@ -2150,6 +2247,10 @@ void MCFBlock::set_x( c_Vec_FNumber_it fstrt , c_Subset sbst )
  if( ! ( AR & HasVar ) )  // nowhere to put the value in
   return;                 // cowardly (and silently) return
 
+ if( f_restricted )
+  throw( std::logic_error( "MCFBlock::set_x: only all the arcs at once "
+                           "with the restricted formulation" ) );
+
  auto it = sbst.begin();
 
  if( HasStaticX() )
@@ -2174,6 +2275,9 @@ void MCFBlock::set_x( c_Vec_FNumber_it fstrt , c_Subset sbst )
 
 void MCFBlock::set_pi( c_Vec_CNumber_it pstrt , Range rng )
 {
+ if( f_restricted )  // no dual values are kept
+  return;
+
  if( ! ( AR & HasFlw ) )  // nowhere to put the value in
   return;                 // cowardly (and silently) return
 
@@ -2203,6 +2307,9 @@ void MCFBlock::set_pi( c_Vec_CNumber_it pstrt , Range rng )
 
 void MCFBlock::set_pi( c_Vec_CNumber_it pstrt , c_Subset sbst )
 {
+ if( f_restricted )  // no dual values are kept
+  return;
+
  if( ! ( AR & HasFlw ) )  // nowhere to put the value in
   return;                 // cowardly (and silently) return
 
@@ -2230,6 +2337,9 @@ void MCFBlock::set_pi( c_Vec_CNumber_it pstrt , c_Subset sbst )
 
 void MCFBlock::set_rc( c_Vec_CNumber_it rcstrt , Range rng )
 {
+ if( f_restricted )  // no dual values are kept
+  return;
+
  if( ! ( AR & HasBnd ) )  // nowhere to put the value in
   return;                 // cowardly (and silently) return
 
@@ -2259,6 +2369,9 @@ void MCFBlock::set_rc( c_Vec_CNumber_it rcstrt , Range rng )
 
 void MCFBlock::set_rc( c_Vec_CNumber_it rcstrt , c_Subset sbst )
 {
+ if( f_restricted )  // no dual values are kept
+  return;
+
  if( ! ( AR & HasBnd ) )  // nowhere to put the value in
   return;                 // cowardly (and silently) return
 
@@ -2425,6 +2538,16 @@ void MCFBlock::chg_costs( MF_dbl_sp NCost , Range rng ,
  if( rng.second <= rng.first )  // nothing to change
   return;                       // cowardly (and silently) return
 
+ if( f_restricted && not_dry_run( issueAMod ) && ( AR & HasObj ) ) {
+  Subset arcs( rng.second - rng.first );
+  std::iota( arcs.begin() , arcs.end() , rng.first );
+  chg_costs_restricted( std::move( arcs ) ,
+                        Vec_CNumber( NCost.begin() ,
+                                     NCost.begin() + arcs.size() ) ,
+                        issueMod , issueAMod );
+  return;
+  }
+
  if( NCost.size() < rng.second - rng.first )
   throw( std::invalid_argument( "MCFBlock::chg_costs: the span is "
 				"shorter than the Range" ) );
@@ -2498,6 +2621,13 @@ void MCFBlock::chg_costs( MF_dbl_sp NCost , Subset && nms ,
 			  bool ordered ,
 			  ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted && not_dry_run( issueAMod ) && ( AR & HasObj ) ) {
+  Vec_CNumber NC( NCost.begin() , NCost.begin() + nms.size() );
+  chg_costs_restricted( std::move( nms ) , std::move( NC ) , issueMod ,
+                        issueAMod );
+  return;
+  }
+
  if( NCost.size() < nms.size() )
   throw( std::invalid_argument( "MCFBlock::chg_costs: the span is "
 				"shorter than the Subset" ) );
@@ -2586,6 +2716,12 @@ void MCFBlock::chg_cost( CNumber NCost , Index arc ,
  if( arc >= get_NArcs() )
   throw( std::invalid_argument( "invalid arc name" ) );
 
+ if( f_restricted && not_dry_run( issueAMod ) && ( AR & HasObj ) ) {
+  chg_costs_restricted( Subset( { arc } ) , Vec_CNumber( { NCost } ) ,
+                        issueMod , issueAMod );
+  return;
+  }
+
  if( std::isnan( C[ arc ] ) || ( C[ arc ] == NCost ) )
   return;  // if the arc is deleted or the cost does not change, all done
 
@@ -2620,6 +2756,11 @@ void MCFBlock::chg_cost( CNumber NCost , Index arc ,
 void MCFBlock::chg_ucaps( MF_dbl_sp NCap , Range rng ,
 			  ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted && not_dry_run( issueAMod ) && ( AR & HasBnd ) )
+  throw( std::logic_error( "MCFBlock::chg_ucaps: only the physical "
+                           "representation with the restricted formulation"
+                           ) );
+
  rng.second = std::min( rng.second , get_NArcs() );
  if( rng.second <= rng.first )  // nothing to change
   return;                       // cowardly (and silently) return
@@ -2724,6 +2865,11 @@ void MCFBlock::chg_ucaps( MF_dbl_sp NCap , Subset && nms ,
 			  bool ordered ,
 			  ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted && not_dry_run( issueAMod ) && ( AR & HasBnd ) )
+  throw( std::logic_error( "MCFBlock::chg_ucaps: only the physical "
+                           "representation with the restricted formulation"
+                           ) );
+
  if( NCap.size() < nms.size() )
   throw( std::invalid_argument( "MCFBlock::chg_ucaps: the span is "
 				"shorter than the Subset" ) );
@@ -2843,6 +2989,11 @@ void MCFBlock::chg_ucaps( MF_dbl_sp NCap , Subset && nms ,
 void MCFBlock::chg_ucap( FNumber NCap , Index arc ,
 			 ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted && not_dry_run( issueAMod ) && ( AR & HasBnd ) )
+  throw( std::logic_error( "MCFBlock::chg_ucap: only the physical "
+                           "representation with the restricted formulation"
+                           ) );
+
  if( arc >= get_NArcs() )
   throw( std::invalid_argument( "invalid arc name" ) );
 
@@ -2893,6 +3044,10 @@ void MCFBlock::chg_ucap( FNumber NCap , Index arc ,
 void MCFBlock::chg_dfcts( MF_dbl_sp NDfct , Range rng ,
 			  ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted )
+  throw( std::logic_error( "MCFBlock::chg_dfcts: not supported with the "
+                           "restricted formulation" ) );
+
  rng.second = std::min( rng.second , get_NNodes() );
  if( rng.second <= rng.first )  // nothing to change
   return;                 // cowardly (and silently) return
@@ -2970,6 +3125,10 @@ void MCFBlock::chg_dfcts( MF_dbl_sp NDfct , Subset && nms ,
 			  bool ordered ,
 			  ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted )
+  throw( std::logic_error( "MCFBlock::chg_dfcts: not supported with the "
+                           "restricted formulation" ) );
+
  if( NDfct.size() < nms.size() )
   throw( std::invalid_argument( "MCFBlock::chg_dfcts: the span is "
 				"shorter than the Subset" ) );
@@ -3091,6 +3250,10 @@ void MCFBlock::chg_dfcts( MF_dbl_sp NDfct , Subset && nms ,
 void MCFBlock::chg_dfct( FNumber NDfct , Index nde ,
 			 ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted )
+  throw( std::logic_error( "MCFBlock::chg_dfct: not supported with the "
+                           "restricted formulation" ) );
+
  if( nde >= get_NNodes() )
   throw( std::invalid_argument( "invalid node name" ) );
 
@@ -3134,6 +3297,12 @@ void MCFBlock::chg_dfct( FNumber NDfct , Index nde ,
 void MCFBlock::close_arcs( Range rng ,
 			   ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted ) {  // the state of the arcs is kept apart
+  for( Index a = rng.first ; a < std::min( rng.second , get_NArcs() ) ; ++a )
+   f_rshut[ a ] = true;
+  issueAMod = eDryRun;
+  }
+
  rng.second = std::min( rng.second , get_NArcs() );
  if( rng.second <= rng.first )  // nothing to change
   return;                       // cowardly (and silently) return
@@ -3197,6 +3366,13 @@ void MCFBlock::close_arcs( Range rng ,
 void MCFBlock::close_arcs( Subset && nms , bool ordered ,
 			   ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted ) {  // the state of the arcs is kept apart
+  for( auto a : nms )
+   if( a < get_NArcs() )
+    f_rshut[ a ] = true;
+  issueAMod = eDryRun;
+  }
+
  if( nms.empty() )
   return;
 
@@ -3266,6 +3442,12 @@ void MCFBlock::close_arcs( Subset && nms , bool ordered ,
 void MCFBlock::close_arc( Index arc ,
 			  ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted ) {  // the state of the arcs is kept apart
+  if( arc < get_NArcs() )
+   f_rshut[ arc ] = true;
+  issueAMod = eDryRun;
+  }
+
  if( arc >= get_NArcs() )
   throw( std::invalid_argument( "invalid arc name" ) );
 
@@ -3306,6 +3488,12 @@ void MCFBlock::close_arc( Index arc ,
 void MCFBlock::open_arcs( Range rng ,
 			  ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted ) {  // the state of the arcs is kept apart
+  for( Index a = rng.first ; a < std::min( rng.second , get_NArcs() ) ; ++a )
+   f_rshut[ a ] = false;
+  issueAMod = eDryRun;
+  }
+
  rng.second = std::min( rng.second , get_NArcs() );
  if( rng.second <= rng.first )  // nothing to change
   return;                       // cowardly (and silently) return
@@ -3367,6 +3555,13 @@ void MCFBlock::open_arcs( Range rng ,
 void MCFBlock::open_arcs( Subset && nms , bool ordered ,
 			  ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted ) {  // the state of the arcs is kept apart
+  for( auto a : nms )
+   if( a < get_NArcs() )
+    f_rshut[ a ] = false;
+  issueAMod = eDryRun;
+  }
+
  if( nms.empty() )
   return;
 
@@ -3434,6 +3629,12 @@ void MCFBlock::open_arcs( Subset && nms , bool ordered ,
 void MCFBlock::open_arc( Index arc ,
 			 ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted ) {  // the state of the arcs is kept apart
+  if( arc < get_NArcs() )
+   f_rshut[ arc ] = false;
+  issueAMod = eDryRun;
+  }
+
  if( arc >= get_NArcs() )
   throw( std::invalid_argument( "invalid arc name" ) );
 
@@ -3473,6 +3674,10 @@ MCFBlock::Index MCFBlock::add_arc( Index sn , Index en ,
 				   CNumber cst , FNumber cap ,
 				   ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted )
+  throw( std::logic_error( "MCFBlock::add_arc: not supported with the "
+                           "restricted formulation" ) );
+
  if( ( sn < 1 ) || ( sn > get_NNodes() ) )
   throw( std::invalid_argument(
 			 "MCFBlock::add_arc: invalid starting node name" ) );
@@ -3615,6 +3820,10 @@ MCFBlock::Index MCFBlock::add_arc( Index sn , Index en ,
 void MCFBlock::remove_arc( Index arc ,
 			   ModParam issueMod , ModParam issueAMod )
 {
+ if( f_restricted )
+  throw( std::logic_error( "MCFBlock::remove_arc: not supported with the "
+                           "restricted formulation" ) );
+
  if( ( arc < get_NStaticArcs() ) || ( arc >= get_NArcs() ) )
   throw( std::invalid_argument( "invalid arc name" ) );
 
@@ -3788,6 +3997,11 @@ void MCFBlock::guts_of_add_Modification( p_Mod mod , ChnlName chnl )
   *
   * This assumption drastically simplifies some of the logic here. */
 
+ if( f_restricted ) {
+  guts_of_add_Modification_restricted( mod , chnl );
+  return;
+  }
+
  // C05FunctionModLinRngd - - - - - - - - - - - - - - - - - - - - - - - - - -
  if( const auto tmod = dynamic_cast< C05FunctionModLinRngd * >( mod ) ) {
   if( ! ( AR & HasObj ) )
@@ -3904,6 +4118,319 @@ void MCFBlock::guts_of_add_Modification( p_Mod mod , ChnlName chnl )
  throw( std::invalid_argument( "unsupported Modification to MCFBlock" ) );
 
  }  // end( MCFBlock::guts_of_add_Modification )
+
+/*--------------------------------------------------------------------------*/
+
+void MCFBlock::guts_of_add_Modification_restricted( p_Mod mod ,
+                                                    ChnlName chnl )
+{
+ // the costs of open arcs, by the position of their Variable in Objective
+ const auto costs = [ & ]( auto && positions ) {
+  auto lfo = get_lfo();
+  Subset arcs;
+  Vec_CNumber NC;
+  for( Index p : positions ) {
+   const auto & vp = lfo->get_v_var()[ p ];
+   arcs.push_back( f_rmap.arc( static_cast< const ColVariable * >(
+                                                              vp.first ) ) );
+   NC.push_back( vp.second );
+   }
+  chg_costs( MF_dbl_sp( NC ) , std::move( arcs ) , false ,
+             make_par( eNoBlck , chnl ) , eDryRun );
+  };
+
+ if( const auto tmod = dynamic_cast< C05FunctionModLinRngd * >( mod ) ) {
+  if( tmod->function() != c.get_function() )
+   throw( std::invalid_argument( "MCFBlock::guts_of_add_Modification: "
+                                 "Modification to non-Objective" ) );
+  Subset pos( tmod->range().second - tmod->range().first );
+  std::iota( pos.begin() , pos.end() , tmod->range().first );
+  costs( pos );
+  return;
+  }
+
+ if( const auto tmod = dynamic_cast< C05FunctionModLinSbst * >( mod ) ) {
+  if( tmod->function() != c.get_function() )
+   throw( std::invalid_argument( "MCFBlock::guts_of_add_Modification: "
+                                 "Modification to non-Objective" ) );
+  costs( tmod->subset() );
+  return;
+  }
+
+ if( const auto tmod = dynamic_cast< RowConstraintMod * >( mod ) )
+  if( tmod->type() == RowConstraintMod::eChgRHS )
+   if( auto cp = dynamic_cast< LB0Constraint * >( tmod->constraint() ) ) {
+    chg_ucap( cp->get_rhs() , p2i_x( cp->get_active_var( 0 ) ) ,
+              make_par( eNoBlck , chnl ) , eDryRun );
+    return;
+    }
+
+ throw( std::invalid_argument( "MCFBlock::guts_of_add_Modification: "
+                       "unsupported Modification with the restricted "
+                       "formulation" ) );
+
+ }  // end( MCFBlock::guts_of_add_Modification_restricted )
+
+/*--------------------------------------------------------------------------*/
+/*------------------- METHODS OF THE RESTRICTED FORMULATION ----------------*/
+/*--------------------------------------------------------------------------*/
+
+void MCFBlock::chg_costs_restricted( Subset && arcs , Vec_CNumber && NC ,
+                                     ModParam issueMod , ModParam issueAMod )
+{
+ // the original cost changes: an arc with a Variable has it in the
+ // Objective, one with none gets its latent cost on top of it
+ auto lfo = get_lfo();
+ Subset pos , pa;
+ Vec_CNumber oc , pc;
+ for( Index k = 0 ; k < arcs.size() ; ++k ) {
+  const auto a = arcs[ k ];
+  if( a >= get_NArcs() )
+   throw( std::invalid_argument( "MCFBlock::chg_costs: invalid arc name" ) );
+  if( std::isnan( C[ a ] ) )
+   continue;
+  f_lc0[ a ] = NC[ k ];
+  double d = 0;
+  if( auto x = f_rmap.var( a ) ) {
+   pos.push_back( lfo->is_active( x ) );
+   oc.push_back( NC[ k ] );
+   }
+  else {
+   const auto it = std::lower_bound( f_latent.begin() , f_latent.end() , a ,
+                                     []( const auto & p , Index j ) {
+                                      return( p.first < j ); } );
+   if( ( it != f_latent.end() ) && ( it->first == a ) )
+    d = it->second;
+   }
+  pa.push_back( a );
+  pc.push_back( NC[ k ] + d );
+  }
+
+ if( ! pos.empty() )
+  lfo->modify_coefficients( std::move( oc ) , std::move( pos ) , false ,
+                            un_ModBlock( issueAMod ) );
+ if( ! pa.empty() )
+  chg_costs( MF_dbl_sp( pc ) , std::move( pa ) , false , issueMod ,
+             eDryRun );
+
+ }  // end( MCFBlock::chg_costs_restricted )
+
+/*--------------------------------------------------------------------------*/
+
+void MCFBlock::set_x_sparse( std::vector< std::pair< Index , FNumber > > &&
+                             sol )
+{
+ if( ! ( AR & HasVar ) )
+  return;
+
+ if( ! f_restricted ) {  // the arcs not in sol carry no flow
+  Vec_FNumber F( get_NArcs() , 0 );
+  for( const auto & [ a , f ] : sol )
+   F[ a ] = f;
+  set_x( F.cbegin() );
+  return;
+  }
+
+ for( auto & x : rx )
+  x.set_value( 0 );
+ for( const auto & [ a , f ] : sol )
+  if( auto x = f_rmap.var( a ) )
+   x->set_value( f );
+
+ f_rsol = std::move( sol );
+
+ }  // end( MCFBlock::set_x_sparse )
+
+/*--------------------------------------------------------------------------*/
+
+void MCFBlock::get_latent_solution(
+                 std::vector< std::pair< Index , double > > & sol ) const
+{
+ sol.clear();
+ if( ! f_restricted )
+  return;
+ for( const auto & [ a , f ] : f_rsol )
+  if( ! f_rmap.var( a ) )
+   sol.emplace_back( a , f );
+
+ }  // end( MCFBlock::get_latent_solution )
+
+/*--------------------------------------------------------------------------*/
+
+void MCFBlock::get_latent_opened(
+                 std::vector< std::pair< Index , ColVariable * > > & opened )
+{
+ opened.clear();
+ opened.swap( f_opened );
+
+ }  // end( MCFBlock::get_latent_opened )
+
+/*--------------------------------------------------------------------------*/
+
+void MCFBlock::set_latent_costs(
+                 const std::vector< std::pair< Index , double > > & costs )
+{
+ if( ! f_restricted ) {
+  Block::set_latent_costs( costs );
+  return;
+  }
+
+ // the arcs with no Variable whose latent cost was or is not 0 get the
+ // original cost plus the new latent one, 0 if they have none
+ Subset arcs;
+ Vec_CNumber NC;
+ auto ot = f_latent.begin();
+ auto nt = costs.begin();
+ while( ( ot != f_latent.end() ) || ( nt != costs.end() ) ) {
+  Index a;
+  double d = 0;
+  if( ( nt == costs.end() ) ||
+      ( ( ot != f_latent.end() ) && ( ot->first < nt->first ) ) )
+   a = ( ot++ )->first;
+  else {
+   if( ( ot != f_latent.end() ) && ( ot->first == nt->first ) )
+    ++ot;
+   a = nt->first;
+   d = ( nt++ )->second;
+   }
+  if( ( a >= get_NArcs() ) || f_rmap.var( a ) || std::isnan( C[ a ] ) )
+   continue;
+  const auto nc = f_lc0[ a ] + d;
+  if( nc != C[ a ] ) {
+   arcs.push_back( a );
+   NC.push_back( nc );
+   }
+  }
+ f_latent = costs;
+
+ if( ! arcs.empty() )
+  chg_costs( MF_dbl_sp( NC ) , std::move( arcs ) , true , eNoBlck ,
+             eDryRun );
+
+ }  // end( MCFBlock::set_latent_costs )
+
+/*--------------------------------------------------------------------------*/
+
+void MCFBlock::generate_dynamic_variables( Configuration * dyvv )
+{
+ if( ( ! f_restricted ) || ( ! ( AR & HasVar ) ) )
+  return;
+
+ // the arcs with no Variable that carry flow
+ Subset arcs;
+ std::vector< FNumber > flows;
+ for( const auto & [ a , f ] : f_rsol )
+  if( ( f != 0 ) && ( ! f_rmap.var( a ) ) ) {
+   arcs.push_back( a );
+   flows.push_back( f );
+   }
+ if( arcs.empty() )
+  return;
+
+ const auto chnl = open_channel();
+ const auto par = make_par( eNoBlck , chnl );
+
+ // their Variable
+ std::list< ColVariable > nx( arcs.size() );
+ std::vector< ColVariable * > px;
+ px.reserve( arcs.size() );
+ {
+  auto fit = flows.begin();
+  for( auto & x : nx ) {
+   x.is_positive( true , eNoMod );
+   x.set_value( *( fit++ ) );
+   px.push_back( & x );
+   }
+  }
+ add_dynamic_variables( rx , nx , par );
+ for( Index k = 0 ; k < arcs.size() ; ++k )
+  f_rmap.add_arc( arcs[ k ] , px[ k ] );
+
+ // in the Objective with their original cost
+ if( AR & HasObj ) {
+  LinearFunction::v_coeff_pair oc( arcs.size() );
+  for( Index k = 0 ; k < arcs.size() ; ++k )
+   oc[ k ] = std::make_pair( px[ k ] , std::isnan( f_lc0[ arcs[ k ] ] ) ? 0
+                                       : f_lc0[ arcs[ k ] ] );
+  get_lfo()->add_variables( std::move( oc ) , par );
+  }
+
+ // in the constraints of their nodes, the missing ones being added
+ if( AR & HasFlw ) {
+  std::map< Index , LinearFunction::v_coeff_pair > terms;
+  for( Index k = 0 ; k < arcs.size() ; ++k ) {
+   terms[ SN[ arcs[ k ] ] - 1 ].emplace_back( px[ k ] , double( -1 ) );
+   terms[ EN[ arcs[ k ] ] - 1 ].emplace_back( px[ k ] , double( 1 ) );
+   }
+  std::list< FRowConstraint > nr;
+  Subset nodes;
+  for( auto & [ i , t ] : terms )
+   if( auto r = f_rmap.row( i ) )
+    get_lfc( r )->add_variables( std::move( t ) , par );
+   else {
+    nr.emplace_back();
+    nr.back().set_both( B.empty() ? 0 : B[ i ] , eNoMod );
+    nr.back().set_function( new LinearFunction( std::move( t ) , 0 ) ,
+                            eNoMod );
+    nodes.push_back( i );
+    }
+  auto nit = nodes.begin();
+  for( auto & r : nr )
+   f_rmap.add_row( *( nit++ ) , & r );
+  if( ! nr.empty() )
+   add_dynamic_constraints( rE , nr , par );
+  }
+
+ // and their bound constraints
+ if( AR & HasBnd ) {
+  std::list< LB0Constraint > nb( arcs.size() );
+  Index k = 0;
+  for( auto & b : nb ) {
+   b.set_variable( px[ k ] , eNoMod );
+   b.set_rhs( get_U( arcs[ k++ ] ) , eNoMod );
+   }
+  add_dynamic_constraints( rUB , nb , par );
+  }
+
+ close_channel( chnl );
+
+ // their physical cost is the original one, the Objective giving them any
+ // other from now on
+ {
+  Subset ca;
+  Vec_CNumber NC;
+  for( auto a : arcs )
+   if( ( ! std::isnan( C[ a ] ) ) && ( C[ a ] != f_lc0[ a ] ) ) {
+    ca.push_back( a );
+    NC.push_back( f_lc0[ a ] );
+    }
+  if( ! ca.empty() )
+   chg_costs( MF_dbl_sp( NC ) , std::move( ca ) , true , eNoBlck ,
+              eDryRun );
+  }
+
+ for( Index k = 0 ; k < arcs.size() ; ++k ) {
+  f_opened.emplace_back( arcs[ k ] , px[ k ] );
+  if( get_f_Block() != f_home )
+   f_opened_away.emplace_back( arcs[ k ] , px[ k ] );
+  }
+
+ }  // end( MCFBlock::generate_dynamic_variables )
+
+/*--------------------------------------------------------------------------*/
+
+void MCFBlock::set_f_Block( Block * new_f_Block )
+{
+ Block::set_f_Block( new_f_Block );
+
+ if( f_restricted && new_f_Block && ( new_f_Block == f_home ) &&
+     ( ! f_opened_away.empty() ) ) {
+  std::vector< std::pair< Index , ColVariable * > > op;
+  op.swap( f_opened_away );
+  if( f_on_home )
+   f_on_home( this , std::move( op ) );
+  }
+ }  // end( MCFBlock::set_f_Block )
 
 /*--------------------------------------------------------------------------*/
 
