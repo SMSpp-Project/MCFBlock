@@ -1208,8 +1208,8 @@ bool MCFBlock::is_sol_feasible( Solution * sol , Configuration * fsbc )
 {
  auto msol = dynamic_cast< MCFSolution * >( sol );
  if( ! msol )
-  throw( std::invalid_argument( "MCFBlock::is_feasible: the Solution is not "
-				"a MCFSolution" ) );
+  throw( std::invalid_argument( "MCFBlock::is_sol_feasible: the Solution "
+				"is not a MCFSolution" ) );
 
  auto & F = msol->get_x();
  if( F.size() < get_NArcs() )  // no flow in there, nothing can be said
@@ -2306,8 +2306,12 @@ void MCFBlock::print( std::ostream  & output , char vlvl ) const
 {
  if( vlvl != 'C' ) {  // non-complete version
   // only basic information 
-  output << "MCFBlock with: " << NNodes << " nodes and " << SN.size()
-	 << " arcs" << std::endl;
+  // the arcs that are there, not the room for dynamic ones
+  output << "MCFBlock with: " << NNodes << " nodes and " << get_NArcs()
+	 << " arcs";
+  if( get_MaxNArcs() > get_NArcs() )
+   output << " (at most " << get_MaxNArcs() << ")";
+  output << std::endl;
 
   if( ! vlvl ) {     // print the graph
    if( ! B.empty() )

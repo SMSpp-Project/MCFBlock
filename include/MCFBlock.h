@@ -1713,7 +1713,10 @@ public:
 
  /// print the MCFBlock on an ostream with the given verbosity
  /** Method to print information about the MCFBlock; with the
-  * "complete" level ('C') it outputs the MCFBlock in DIMACS format. */
+  * "complete" level ('C') it outputs the MCFBlock in DIMACS format. Any
+  * other level first gives the number of nodes and that of the arcs,
+  * get_NArcs(), followed by get_MaxNArcs() if this is larger, i.e., if
+  * there is room for more dynamic arcs. */
 
  void print( std::ostream & output , char vlvl = 0 ) const override;
 

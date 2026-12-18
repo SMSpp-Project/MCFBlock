@@ -19,8 +19,9 @@
  * abstract representation that the MCFBlock has to translate into its
  * data. A flow set by hand in the Variable is checked for its objective
  * value and its feasibility, and so are the valid bounds on the optimal
- * value. A sequence of random changes, with a fixed seed, is finally
- * checked against a copy of the data kept by the tester.
+ * value. print() is checked to give the arcs there are, not the room for
+ * the dynamic ones. A sequence of random changes, with a fixed seed, is
+ * finally checked against a copy of the data kept by the tester.
  *
  * The checks hold under NDEBUG as well, not being assert(). The exit code
  * is the number of failed checks.
@@ -36,6 +37,8 @@
 /*--------------------------------------------------------------------------*/
 
 #include "MCFBlock.h"
+
+#include "ColVariableSolution.h"
 
 #include "FakeSolver.h"
 
@@ -1738,6 +1741,36 @@ static void test_dual_sign( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// print() gives the arcs there are, get_NArcs(), not the room for the
+/// dynamic ones, get_MaxNArcs(); is_sol_feasible() names itself when the
+/// Solution is not an MCFSolution
+
+static void test_print_and_sol( void )
+{
+ MCFBlock mcf;
+ load( mcf , 2 , 3 );  // 5 arcs, room for 6
+ std::ostringstream os;
+ mcf.print( os , 1 );
+ check( os.str().find( "4 nodes and 5 arcs (at most 6)" ) !=
+	std::string::npos , "print(): \"" + os.str() + "\"" );
+
+ MCFBlock mcfs;
+ load( mcfs );  // static arcs only
+ os.str( "" );
+ mcfs.print( os , 1 );
+ check( os.str() == "MCFBlock with: 4 nodes and 5 arcs\n" ,
+	"print() of static arcs: \"" + os.str() + "\"" );
+
+ ColVariableSolution other;
+ bool named = false;
+ try { mcf.is_sol_feasible( & other ); }
+ catch( std::invalid_argument & e ) {
+  named = std::string( e.what() ).starts_with( "MCFBlock::is_sol_feasible: " );
+  }
+ check( named , "is_sol_feasible(): the exception does not name it" );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -1764,6 +1797,7 @@ int main( void )
   { "R3B_closed_arcs" , test_R3B_closed_arcs } ,
   { "dual_feasible_abstract" , test_dual_feasible_abstract } ,
   { "dual_sign" , test_dual_sign } ,
+  { "print_and_sol" , test_print_and_sol } ,
   { "random" , test_random } };
 
  for( auto & [ name , test ] : tests )
