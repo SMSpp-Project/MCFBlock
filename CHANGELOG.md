@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MCFBlock` keeps in view `Block::load( const std::string & , char )`,
+  which its `load()` from memory hid
+
 - `MCFBlock::print()` gives the number of the arcs there are, `get_NArcs()`,
   instead of the room for them, `get_MaxNArcs()`, which is also given when
   it is larger; the exception of `is_sol_feasible()` names that method
