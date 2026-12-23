@@ -22,6 +22,11 @@ target_link_libraries(${modName}_unit_test PRIVATE SMS++::MCFBlock)
 
 smspp_copy_runtime(${modName}_unit_test)
 
+# The tester writes its files in the working directory, the build one, and
+# reads from there the Configuration of the check of follow_sides().
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/FeasCfg.txt
+               ${CMAKE_CURRENT_BINARY_DIR}/FeasCfg.txt COPYONLY)
+
 # The tester builds its instances in memory and needs no data; it writes its
 # DMX and netCDF files in the build directory and removes them.
 add_test(NAME ${modName}_unit_test

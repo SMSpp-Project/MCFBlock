@@ -1,0 +1,19 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - -  FeasCfg.txt  - - - - - - - - - - - - - - - -
+#
+# The Configuration that MCFBlock_unit_test gives to is_sol_feasible() of the
+# MCFBlock of its star, whose transit node carries 2 * 10^4 units to deficits
+# that are multiples of 0.1: the tolerance of the flow conservation and of
+# the bounds, looser than the default one, which the rounding of the flow
+# that MCFSolution::follow_sides() computes on the tree may exceed on a node
+# of zero deficit [see MCFBlock::feps_of()].
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+SimpleConfiguration<double>
+1e-9  # largest violation, relative to the deficit if nonzero
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - -  END FeasCfg.txt  - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

@@ -20,7 +20,10 @@
  * data. A flow set by hand in the Variable is checked for its objective
  * value and its feasibility, and so are the valid bounds on the optimal
  * value. print() is checked to give the arcs there are, not the room for
- * the dynamic ones. A sequence of random changes, with a fixed seed, is
+ * the dynamic ones. MCFSolution::follow_sides() is checked to move a flow
+ * on its tree to new deficits, and not to move one that it cannot, the
+ * tolerance of a check being read from FeasCfg.txt in the working
+ * directory. A sequence of random changes, with a fixed seed, is
  * finally checked against a copy of the data kept by the tester.
  *
  * The checks hold under NDEBUG as well, not being assert(). The exit code
@@ -53,6 +56,8 @@
 #include <functional>
 
 #include <iostream>
+
+#include <memory>
 
 #include <random>
 
@@ -1775,6 +1780,154 @@ static void test_print_and_sol( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// follow_sides() of MCFSolution: the optimal flow of the instance above,
+/// whose arcs 0, 1 and 4 are strictly within their bounds and form a tree,
+/// moves on that tree to the new deficits, the original staying as it is,
+/// and the copy moves no more; a flow with a cycle, or with no arc per arc
+/// of the MCFBlock, or a direction, does not move, nor does any flow after
+/// a change of the capacities or the closing or the opening of an arc; a
+/// moved flow may leave the bounds, which is_sol_feasible() says; a star
+/// whose transit node carries 2 * 10^4 from two sources to deficits that
+/// are multiples of 0.1 gives a flow that is feasible with the tolerance of
+/// FeasCfg.txt and not with the default one
+
+static void test_follow_sides( void )
+{
+ MCFBlock mcf;
+ load( mcf );
+ generate( mcf );
+ NBModification mod( & mcf );
+
+ const Vec_FNumber opt = { 2 , 2 , 2 , 0 , 4 };
+ MCFSolution sol;
+ sol.set_x( Vec_FNumber( opt ) );
+
+ // the deficits as they are: nothing moves
+ check( ! sol.follow_sides( & mcf , mod ) , "follow_sides(): a flow that "
+	"satisfies the deficits moves" );
+
+ mcf.chg_dfcts( Block::MF_dbl_sp( Vec_FNumber( { -5 , 0 , 0 , 5 } ) ) );
+ std::unique_ptr< Solution > moved( sol.follow_sides( & mcf , mod ) );
+ auto ms = dynamic_cast< MCFSolution * >( moved.get() );
+ const Vec_FNumber expect = { 2 , 3 , 2 , 0 , 5 };
+ check( ms && ( ms->get_x() == expect ) , "follow_sides(): the flow of the "
+	"tree for the new deficits" );
+ check( sol.get_x() == opt , "follow_sides(): the original is touched" );
+ if( ms ) {
+  double cx = 0;
+  for( Index a = 0 ; a < 5 ; ++a )
+   cx += C0[ a ] * ms->get_x()[ a ];
+  check( cx == 21 , "follow_sides(): the cost of the moved flow is " +
+	 str( cx ) );
+  check( mcf.is_sol_feasible( ms ) , "follow_sides(): the moved flow is "
+	 "not feasible" );
+  std::unique_ptr< Solution > again( ms->follow_sides( & mcf , mod ) );
+  check( ! again , "follow_sides(): the moved flow moves again" );
+  }
+
+ // a flow with a cycle on the arcs strictly within their bounds
+ MCFSolution cyc;
+ cyc.set_x( Vec_FNumber( { 1.5 , 2.5 , 1.5 , 0 , 4 } ) );
+ std::unique_ptr< Solution > c( cyc.follow_sides( & mcf , mod ) );
+ check( ! c , "follow_sides(): a flow with a cycle moves" );
+ // node 3, the last one of the tree, balances what arc 4 brings to node 4,
+ // so that only the cycle tells that the flow cannot be moved
+ MCFBlock mcfc;
+ load( mcfc , 0 , 0 , U0 , C0 , { 0 , 0 , -5 , 5 } );
+ std::unique_ptr< Solution > c2( cyc.follow_sides( & mcfc , mod ) );
+ check( ! c2 , "follow_sides(): a flow with a cycle, balanced on the last "
+	"node, moves" );
+
+ // a direction, and a flow with an arc less
+ MCFSolution dir;
+ dir.set_x( Vec_FNumber( opt ) );
+ dir.is_direction( true );
+ std::unique_ptr< Solution > d( dir.follow_sides( & mcf , mod ) );
+ check( ! d , "follow_sides(): a direction moves" );
+ MCFSolution shrt;
+ shrt.set_x( Vec_FNumber( { 2 , 2 , 2 , 0 } ) );
+ std::unique_ptr< Solution > sh( shrt.follow_sides( & mcf , mod ) );
+ check( ! sh , "follow_sides(): a flow with an arc less moves" );
+
+ // the capacities, the closing and the opening of an arc leave the
+ // deficits as they are, hence the flow of the moved Solution
+ if( ms ) {
+  mcf.chg_ucap( 6 , 4 );
+  std::unique_ptr< Solution > u( ms->follow_sides( & mcf , mod ) );
+  check( ! u , "follow_sides(): the flow moves with the capacities" );
+  mcf.close_arcs( Range( 3 , 4 ) );
+  std::unique_ptr< Solution > cl( ms->follow_sides( & mcf , mod ) );
+  check( ! cl , "follow_sides(): the flow moves with an arc closed" );
+  mcf.open_arcs( Range( 3 , 4 ) );
+  std::unique_ptr< Solution > op( ms->follow_sides( & mcf , mod ) );
+  check( ! op , "follow_sides(): the flow moves with an arc opened" );
+  mcf.chg_ucap( 5 , 4 );
+
+  // arc 4 is at its capacity in the moved flow, so node 4 is off the tree
+  // and its fixed arc does not meet its deficit: the flow cannot be moved
+  MCFBlock mcfu;
+  load( mcfu , 0 , 0 , U0 , C0 , { -5 , 0 , -1 , 6 } );
+  std::unique_ptr< Solution > un( ms->follow_sides( & mcfu , mod ) );
+  check( ! un , "follow_sides(): the flow moves with a node off the tree "
+	 "unbalanced" );
+  }
+
+ // more than arc 4 can carry: a copy, not feasible
+ mcf.chg_dfcts( Block::MF_dbl_sp( Vec_FNumber( { -7 , 0 , 0 , 7 } ) ) );
+ std::unique_ptr< Solution > over( sol.follow_sides( & mcf , mod ) );
+ auto mo = dynamic_cast< MCFSolution * >( over.get() );
+ check( mo && ( mo->get_x()[ 4 ] == 7 ) , "follow_sides(): the flow of the "
+	"tree above the capacity" );
+ check( mo && ( ! mcf.is_sol_feasible( mo ) ) , "follow_sides(): a flow "
+	"above the capacity is feasible" );
+
+ // the star: nodes 1 and 23 give to node 2, which gives to the nodes 3 to
+ // 22; arc 0 goes from node 1, arc 21 from node 23, which is a leaf at the
+ // tail of its arc, node 1 being the last one of the tree
+ const Index ns = 20;
+ Subset sn( ns + 2 , 2 ) , en( ns + 2 , 2 );
+ sn[ 0 ] = 1;
+ sn[ ns + 1 ] = ns + 3;
+ for( Index j = 0 ; j < ns ; ++j )
+  en[ j + 1 ] = j + 3;
+ Vec_FNumber b( ns + 3 , 1000 ) , x( ns + 2 , 1000 );
+ b[ 0 ] = -19500;
+ b[ 1 ] = 0;
+ b[ ns + 2 ] = -500;
+ x[ 0 ] = 19500;
+ x[ ns + 1 ] = 500;
+ MCFBlock star;
+ star.load( ns + 3 , ns + 2 , en , sn , {} , Vec_CNumber( ns + 2 , 1 ) , b );
+ NBModification smod( & star );
+ MCFSolution ssol;
+ ssol.set_x( std::move( x ) );
+ check( star.is_sol_feasible( & ssol ) , "follow_sides(): the flow of the "
+	"star is not feasible before" );
+ double tot = 0;
+ for( Index j = 0 ; j < ns ; ++j ) {
+  b[ j + 2 ] = 1000 + 0.1 * j;
+  tot += b[ j + 2 ];
+  }
+ b[ 0 ] = - ( tot - 500 );
+ star.chg_dfcts( Block::MF_dbl_sp( std::move( b ) ) );
+ std::unique_ptr< Solution > smoved( ssol.follow_sides( & star , smod ) );
+ auto mss = dynamic_cast< MCFSolution * >( smoved.get() );
+ check( mss && ( mss->get_x()[ ns + 1 ] == 500 ) , "follow_sides(): the "
+	"flow from node 23 is not its supply" );
+ std::unique_ptr< Configuration > feas(
+				 Configuration::deserialize( "FeasCfg.txt" ) );
+ check( feas && dynamic_cast< SimpleConfiguration< double > * >( feas.get() ) ,
+	"FeasCfg.txt is not a SimpleConfiguration< double >" );
+ check( mss && star.is_sol_feasible( mss , feas.get() ) , "follow_sides(): "
+	"the flow of the star is not feasible with the tolerance of "
+	"FeasCfg.txt" );
+ // the rounding on node 2 is beyond the default tolerance: if it is not,
+ // the star does not test what FeasCfg.txt is for
+ check( mss && ( ! star.is_sol_feasible( mss ) ) , "follow_sides(): the "
+	"flow of the star is feasible with the default tolerance" );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -1802,6 +1955,7 @@ int main( void )
   { "dual_feasible_abstract" , test_dual_feasible_abstract } ,
   { "dual_sign" , test_dual_sign } ,
   { "print_and_sol" , test_print_and_sol } ,
+  { "follow_sides" , test_follow_sides } ,
   { "random" , test_random } };
 
  for( auto & [ name , test ] : tests )

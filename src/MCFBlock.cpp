@@ -1356,6 +1356,163 @@ bool MCFSolution::drop_physical_values( const Block * const block ,
  }  //  end( MCFSolution::drop_physical_values )
 
 /*--------------------------------------------------------------------------*/
+
+Solution * MCFSolution::follow_sides( const Block * const block ,
+				      const Modification & ) const
+{
+ auto MCFB = dynamic_cast< const MCFBlock * >( block );
+ if( ! MCFB )
+  throw( std::invalid_argument( "MCFSolution::follow_sides: block is not a "
+				"MCFBlock" ) );
+
+ using Index = MCFBlock::Index;
+ const Index n = MCFB->get_NNodes();
+ const Index m = MCFB->get_NArcs();
+ if( v_x.empty() || ( v_x.size() != m ) || is_direction() )
+  return( nullptr );
+
+ // need[ i ]: what the arcs of F have to bring to node i, i.e., its deficit
+ // b'_i less the balance of the fixed arcs (in minus out, as in the flow
+ // conservation of MCFBlock)
+ const auto cls = MCFB->closed_arcs();
+ std::vector< double > need( n );
+ for( Index i = 0 ; i < n ; ++i )
+  need[ i ] = MCFB->get_B( i );
+
+ std::vector< bool > inF( m , false );
+ std::vector< Index > deg( n , 0 );
+ for( Index a = 0 ; a < m ; ++a ) {
+  if( MCFB->is_deleted( a ) )
+   continue;
+  const Index t = MCFB->get_SN( a ) - 1;
+  const Index h = MCFB->get_EN( a ) - 1;
+  const double xa = v_x[ a ];
+  const double ua = MCFB->get_U( a );
+  if( cls[ a ] || ( xa == 0 ) ||
+      ( ( ua < Inf< double >() ) && ( xa == ua ) ) ) {
+   need[ t ] += xa;
+   need[ h ] -= xa;
+   }
+  else {
+   inF[ a ] = true;
+   ++deg[ t ];
+   ++deg[ h ];
+   }
+  }
+
+ // the arcs of F at each node, in compressed form
+ std::vector< Index > start( n + 1 , 0 );
+ for( Index i = 0 ; i < n ; ++i )
+  start[ i + 1 ] = start[ i ] + deg[ i ];
+ std::vector< Index > inc( start[ n ] );
+ {
+  std::vector< Index > pos( start.begin() , start.end() - 1 );
+  for( Index a = 0 ; a < m ; ++a )
+   if( inF[ a ] ) {
+    inc[ pos[ MCFB->get_SN( a ) - 1 ]++ ] = a;
+    inc[ pos[ MCFB->get_EN( a ) - 1 ]++ ] = a;
+    }
+  }
+
+ // the trees of F: for each, its last node (one with a nonzero deficit, if
+ // any) and the scale of its residual, \sum_{i \in T} | need[ i ] |
+ const Index none = Inf< Index >();
+ std::vector< Index > tree( n , none );
+ std::vector< Index > last;
+ std::vector< double > scale;
+ std::vector< Index > stack;
+ for( Index r = 0 ; r < n ; ++r ) {
+  if( tree[ r ] != none )
+   continue;
+  const Index k = last.size();
+  last.push_back( r );
+  scale.push_back( 0 );
+  tree[ r ] = k;
+  stack.push_back( r );
+  while( ! stack.empty() ) {
+   const Index i = stack.back();
+   stack.pop_back();
+   scale[ k ] += std::abs( need[ i ] );
+   if( ( MCFB->get_B( last[ k ] ) == 0 ) && ( MCFB->get_B( i ) != 0 ) )
+    last[ k ] = i;
+   for( Index j = start[ i ] ; j < start[ i + 1 ] ; ++j ) {
+    const Index a = inc[ j ];
+    const Index o = MCFB->get_SN( a ) - 1 == i ? MCFB->get_EN( a ) - 1 :
+                                                 MCFB->get_SN( a ) - 1;
+    if( tree[ o ] == none ) {
+     tree[ o ] = k;
+     stack.push_back( o );
+     }
+    }
+   }
+  }
+
+ // remove the leaves of F one at a time, the last node of each tree never
+ // being one; an arc left at the end is on a cycle
+ std::vector< double > x( v_x );
+ std::vector< bool > done( m , false );
+ Index left = 0;
+ for( Index a = 0 ; a < m ; ++a )
+  left += inF[ a ];
+ for( Index i = 0 ; i < n ; ++i )
+  if( ( deg[ i ] == 1 ) && ( last[ tree[ i ] ] != i ) )
+   stack.push_back( i );
+ while( ! stack.empty() ) {
+  const Index i = stack.back();
+  stack.pop_back();
+  if( deg[ i ] != 1 )
+   continue;
+  Index a = none;
+  for( Index j = start[ i ] ; j < start[ i + 1 ] ; ++j )
+   if( ! done[ inc[ j ] ] ) {
+    a = inc[ j ];
+    break;
+    }
+  const Index t = MCFB->get_SN( a ) - 1;
+  const Index h = MCFB->get_EN( a ) - 1;
+  Index o;
+  if( h == i ) {  // a brings need[ i ] into i, from t
+   x[ a ] = need[ i ];
+   need[ t ] += x[ a ];
+   o = t;
+   }
+  else {          // a takes - need[ i ] out of i, to h
+   x[ a ] = - need[ i ];
+   need[ h ] -= x[ a ];
+   o = h;
+   }
+  need[ i ] = 0;
+  done[ a ] = true;
+  --left;
+  --deg[ i ];
+  if( ( --deg[ o ] == 1 ) && ( last[ tree[ o ] ] != o ) )
+   stack.push_back( o );
+  }
+
+ if( left )  // F has a cycle: the flow is not basic
+  return( nullptr );
+
+ // what is left on the last node of each tree is the residual
+ for( Index k = 0 ; k < last.size() ; ++k )
+  if( std::abs( need[ last[ k ] ] ) > 1e-12 * scale[ k ] )
+   return( nullptr );
+
+ bool changed = false;
+ for( Index a = 0 ; ( a < m ) && ( ! changed ) ; ++a )
+  if( std::abs( x[ a ] - v_x[ a ] ) >
+      1e-12 * std::max( 1.0 , std::abs( v_x[ a ] ) ) )
+   changed = true;
+ if( ! changed )
+  return( nullptr );
+
+ auto sol = new MCFSolution();
+ sol->v_x = std::move( x );
+ sol->v_pi = v_pi;
+ return( sol );
+
+ }  // end( MCFSolution::follow_sides )
+
+/*--------------------------------------------------------------------------*/
 /*------------------------- Methods for R3 Blocks --------------------------*/
 /*--------------------------------------------------------------------------*/
 

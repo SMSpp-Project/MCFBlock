@@ -2812,6 +2812,47 @@ class MCFSolution : public Solution {
   }
 
 /*--------------------------------------------------------------------------*/
+ /// moves the flow to the deficits of the MCFBlock, on the same forest
+ /** Moves the flow to the current deficits b' of the given MCFBlock
+  * [see Solution::follow_sides()], returning a new MCFSolution with the
+  * moved flow and the potentials of this one. The arcs are classified by
+  * exact comparison, which is what a basic flow gives (a simplex puts its
+  * nonbasic arcs exactly at 0 or at u): the deleted arcs are left out, the
+  * closed arcs and those with x_a == 0 or x_a == u_a (u_a finite) keep their
+  * flow, and the others form the set F, on which the flow conservation is
+  * solved by removing the leaves of F one at a time, in O( n + m ), the
+  * last node of each tree being one with \f$ b'_i \neq 0 \f$ if the tree
+  * has one, so that the rounding stays on a node with a deficit. The
+  * elimination computes each flow as a sum along a tree, so that its error
+  * is a few ulp of the flow through a node: on a transit node with
+  * \f$ b'_i = 0 \f$, which is_sol_feasible() checks in absolute terms, a
+  * through flow of \f$ 10^4 \f$ leaves about \f$ 10^{-12} \f$, i.e., the
+  * default tolerance of the check [see MCFBlock::feps_of()], whence a
+  * LagBFunction that uses this method should be given a looser one [see
+  * LagBFunction::strChkCfg]. Returns a new MCFSolution if some flow
+  * changes by more than 1e-12 relative to
+  * \f$ \max\{ 1 , |x_a| \} \f$, nullptr, copying nothing, if this
+  * MCFSolution holds no flow, or not one per arc of the MCFBlock (its arcs
+  * have changed since), holds a direction, if F has a cycle (the flow
+  * is not basic, as a convex combination of basic flows typically is not),
+  * if the residual that the elimination leaves on the last node of a tree
+  * of F is not within 1e-12 times
+  * \f$ \sum_{i \in T} | b'_i - ( E_N x_N )_i | \f$, T the nodes of the
+  * tree and \f$ E_N x_N \f$ the balance of the fixed arcs (a node off F
+  * has got a nonzero deficit; the comparison is <=, so that a tree with
+  * nothing to carry passes), or
+  * if nothing changes, which is the case after a change of the capacities
+  * or the opening or the closing of an arc, the deficits being the same.
+  * The new flow may be negative or above u on some arc: is_sol_feasible()
+  * of the MCFBlock says so. The potentials are left alone, those of a basis
+  * not depending on the deficits. Throws std::invalid_argument if \p block
+  * is not a MCFBlock. */
+
+ [[nodiscard]] Solution * follow_sides( const Block * const block ,
+				       const Modification & mod )
+  const override;
+
+/*--------------------------------------------------------------------------*/
  /// drops the flows of the arcs a MCFBlockMod of type eRmvArc removes
  /** Drops the flows of the arcs that a physical MCFBlockRngdMod or
   * MCFBlockSbstMod of type eRmvArc of the given MCFBlock says removed,

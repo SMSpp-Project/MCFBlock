@@ -26,8 +26,16 @@ are all dynamic and are all removed, are checked on their own.
 A flow set by hand in the `Variable` is checked for its objective value and
 its feasibility (flow conservation, capacities, closed and deleted arcs,
 unbalanced deficits, tolerance), and so are the valid bounds on the optimal
-value. Finally, a sequence of random changes, drawn with a fixed seed, is
-checked step by step against a copy of the data kept by the tester.
+value. `MCFSolution::follow_sides()` is checked to move a basic flow on its
+tree to new deficits, leaving the original as it is, and to give nothing for
+a flow with a cycle, a direction, a flow of another number of arcs, or after
+a change that leaves the deficits as they are; the flow of a star whose
+transit node carries 2 * 10^4 units has to be feasible with the tolerance
+of `FeasCfg.txt`, and not with the default one, which its rounding exceeds;
+the tester reads the file from the working directory, where CMake copies
+it. Finally, a sequence of random changes, drawn with a fixed
+seed, is checked step by step against a copy of the data kept by the
+tester.
 
 The exit code is the number of failed checks, zero printing
 `All tests passed!!`. The `makefile` builds the executable including the

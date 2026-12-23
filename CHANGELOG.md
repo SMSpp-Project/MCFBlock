@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `MCFSolution::follow_sides()`, which moves a basic flow to the new
+  deficits of the `MCFBlock` on the same spanning forest, i.e., the arcs
+  strictly within their bounds, and gives nothing for a flow that is not
+  basic, a direction, or when nothing moves [see `Solution::follow_sides()`];
+  `MCFBlock_unit_test` checks it, with the tolerance of `FeasCfg.txt` for
+  the flow of a star
+
 ### Changed
 
 - with no Configuration, `MCFBlock::is_feasible()` checks the Constraint up to
