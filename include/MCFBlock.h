@@ -2462,7 +2462,11 @@ class MCFBlockMod : public Modification
   * methods that issue it ask before issuing it [see Observer::issue_pmod()]:
   * the costs are the Objective, the capacities and the deficits the sides of
   * the Constraint, opening an arc makes the feasible region grow and closing
-  * it makes it shrink, while adding or removing arcs may change anything. */
+  * it makes it shrink; removing arcs removes Variable and Constraint and
+  * changes the coefficients of the flow conservation ones and the
+  * Objective, so that it says that the structure changes [see
+  * Modification::changes_structure()], while adding arcs may change
+  * anything. */
 
  static ModConcern changes_of( int type ) {
   switch( type ) {
@@ -2475,6 +2479,9 @@ class MCFBlockMod : public Modification
     return( eModPhys | eModCnsSide | eRegnGrow );
    case( eCloseArc ):
     return( eModPhys | eModCnsSide | eRegnShrink );
+   case( eRmvArc ):
+    return( eModPhys | eModVarSet | eModCnsSet | eModCnsCoef | eModObj |
+	    eEffAny );
    default:
     return( eModPhys | eEffAny );
    }
@@ -2791,6 +2798,18 @@ class MCFSolution : public Solution {
  /** The counterpart of set_x() for the dual solution. */
 
  void set_pi( MCFBlock::Vec_CNumber && pi ) { v_pi = std::move( pi ); }
+
+/*--------------------------------------------------------------------------*/
+ /// a MCFSolution holds values of the arcs, read in the physical Modification
+ /** The flows and the potentials are those of the arcs and of the nodes of
+  * the physical representation, and the arcs removed are told by the
+  * physical MCFBlockMod of type eRmvArc [see drop_physical_values()]: the
+  * abstract Modification that come with it say nothing that a MCFSolution
+  * has to follow [see Solution::adapts()]. */
+
+ [[nodiscard]] Modification::ModConcern adapts( void ) const override {
+  return( Modification::eModPhys );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// drops the flows of the arcs a MCFBlockMod of type eRmvArc removes

@@ -306,7 +306,8 @@ static void check_no_concern( const Mods & md , const std::string & what )
 /// from what the change does to the model: the costs are the Objective, the
 /// capacities and the deficits the sides of the flow and bound Constraint,
 /// opening an arc enlarges the feasible region and closing it shrinks it,
-/// while adding or removing an arc may change anything
+/// removing an arc removes Variable and Constraint and changes the
+/// coefficients and the Objective, while adding one may change anything
 
 static Modification::ModConcern expected_changes( int t )
 {
@@ -321,6 +322,9 @@ static Modification::ModConcern expected_changes( int t )
    return( M::eModPhys | M::eModCnsSide | M::eRegnGrow );
   case( MCFBlockMod::eCloseArc ):
    return( M::eModPhys | M::eModCnsSide | M::eRegnShrink );
+  case( MCFBlockMod::eRmvArc ):
+   return( M::eModPhys | M::eModVarSet | M::eModCnsSet | M::eModCnsCoef |
+	   M::eModObj | M::eEffAny );
   default:
    return( M::eModPhys | M::eEffAny );
   }

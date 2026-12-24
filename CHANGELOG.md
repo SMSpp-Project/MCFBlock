@@ -31,6 +31,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the physical `MCFBlockMod` of type `eRmvArc` says that it removes
+  Variable and Constraint and changes the coefficients and the Objective
+  [see `MCFBlockMod::changes_of()`], instead of saying nothing of what it
+  changes, and `MCFSolution::adapts()` says that a `MCFSolution` follows the
+  physical Modification only, so that the global pool of a `LagBFunction`
+  drops the flows of the removed arcs [see
+  `MCFSolution::drop_physical_values()`] instead of deleting the entry at
+  the abstract removal of their Variable
+
 - `MCFBlock` keeps in view `Block::load( const std::string & , char )`,
   which its `load()` from memory hid
 
