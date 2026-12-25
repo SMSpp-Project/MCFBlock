@@ -275,11 +275,10 @@ static void flatten( const sp_Mod & mod , Mods & md )
 static Mods take( FakeSolver * fs )
 {
  Mods md;
- fs->lock_Modification_list();
+ auto lck = fs->scoped_lock_Modification_list();
  for( auto & mod : fs->get_Modification_list() )
   flatten( mod , md );
  fs->get_Modification_list().clear();
- fs->unlock_Modification_list();
  return( md );
  }
 
