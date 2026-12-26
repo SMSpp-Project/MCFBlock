@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- a change of the weights of the `Block` [see
+  `Block::set_objective_weight()`] is passed on as one that changes no data:
+  its `BlockWeightMod` reached `guts_of_add_Modification()` as an abstract
+  `Modification`, which threw as not supported; the unit test changes the
+  weights of an `MCFBlock` with a `Solver` attached
+
 - the physical `MCFBlockMod` of type `eRmvArc` says that it removes
   Variable and Constraint and changes the coefficients and the Objective
   [see `MCFBlockMod::changes_of()`], instead of saying nothing of what it

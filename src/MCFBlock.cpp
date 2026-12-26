@@ -3949,6 +3949,12 @@ void MCFBlock::guts_of_add_Modification( p_Mod mod , ChnlName chnl )
   *
   * This assumption drastically simplifies some of the logic here. */
 
+ // BlockWeightMod- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+ // a change of the weights [see Block::set_objective_weight()] changes
+ // nothing of the data: the Solver attached to the ancestors apply it
+ if( memo_cast< BlockWeightMod * >( mod ) )
+  return;
+
  // C05FunctionModLinRngd - - - - - - - - - - - - - - - - - - - - - - - - - -
  if( const auto tmod = dynamic_cast< C05FunctionModLinRngd * >( mod ) ) {
   if( ! ( AR & HasObj ) )

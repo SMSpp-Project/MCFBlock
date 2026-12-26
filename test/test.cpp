@@ -1927,6 +1927,28 @@ static void test_follow_sides( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a change of the weights [see Block::set_objective_weight()] changes no
+/// data of the MCFBlock, and is passed on to the Solver rather than refused
+/// as an abstract Modification it does not know
+
+static void test_weights( void )
+{
+ MCFBlock mcf;
+ load( mcf , 2 , 3 );
+ auto fs = attach( mcf );
+ const auto cost = mcf.get_C( 2 );
+
+ mcf.set_objective_weight( 0.5 );
+ mcf.set_constraints_weight( 2 );
+ mcf.set_weight( 3 );
+ take( fs );
+
+ check( ( mcf.get_objective_weight() == 3 ) &&
+	( mcf.get_constraints_weight() == 3 ) && ( mcf.get_C( 2 ) == cost ) ,
+	"weights: the weights or the data are wrong" );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -1955,6 +1977,7 @@ int main( void )
   { "dual_sign" , test_dual_sign } ,
   { "print_and_sol" , test_print_and_sol } ,
   { "follow_sides" , test_follow_sides } ,
+  { "weights" , test_weights } ,
   { "random" , test_random } };
 
  for( auto & [ name , test ] : tests )
